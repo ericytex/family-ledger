@@ -17,9 +17,9 @@ export function BalanceChart({ income, expenses }: BalanceChartProps) {
   };
 
   return (
-    <Card className="p-4 sm:p-6">
-      <h2 className="text-base sm:text-lg font-semibold text-foreground mb-3 sm:mb-4">Income vs Expenses</h2>
-      <div className="h-44 sm:h-48 w-full">
+    <Card className="p-3 sm:p-4">
+      <h2 className="text-base sm:text-lg font-semibold text-foreground mb-2 sm:mb-3">Income vs Expenses</h2>
+      <div className="h-40 sm:h-44 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data}>
             <XAxis

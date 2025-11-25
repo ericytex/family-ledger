@@ -182,8 +182,8 @@ export function ExpenseChart({ data }: ExpenseChartProps) {
   };
 
   return (
-    <Card className="p-4 sm:p-6">
-      <div className="flex items-center justify-between mb-3 sm:mb-4">
+    <Card className="p-3 sm:p-4">
+      <div className="flex items-center justify-between mb-2 sm:mb-3">
         <h2 className="text-base sm:text-lg font-semibold text-foreground">Expense Breakdown</h2>
         <div className="flex gap-1">
           {chartTypes.map(({ type, icon: Icon, label }) => (
@@ -200,7 +200,7 @@ export function ExpenseChart({ data }: ExpenseChartProps) {
           ))}
         </div>
       </div>
-      <div className="h-56 sm:h-64 w-full">
+      <div className="h-48 sm:h-56 w-full">
         {renderChart()}
       </div>
     </Card>

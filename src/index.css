@@ -32,6 +32,9 @@ All colors MUST be HSL.
     --success: 142 76% 36%;
     --success-foreground: 138 76% 97%;
     
+    --warning: 45 93% 47%;
+    --warning-foreground: 0 0% 100%;
+    
     --danger: 0 84% 60%;
     --danger-foreground: 0 0% 100%;
 

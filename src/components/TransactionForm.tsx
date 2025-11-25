@@ -1,14 +1,18 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus } from "lucide-react";
-import { INCOME_CATEGORIES, EXPENSE_CATEGORIES, addTransaction } from "@/lib/supabase";
+import { Plus, ChevronDown, Loader2 } from "lucide-react";
+import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { INCOME_CATEGORIES, EXPENSE_CATEGORIES, addTransaction, getProjects, Transaction } from "@/lib/supabase";
 import { useToast } from "@/hooks/use-toast";
 import { z } from "zod";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 
 const transactionSchema = z.object({
   description: z.string().trim().min(1, "Description is required").max(200, "Description too long"),
@@ -17,19 +21,57 @@ const transactionSchema = z.object({
   type: z.enum(["income", "expense"]),
 });
 
-export function TransactionForm({ onTransactionAdded }: { onTransactionAdded: () => void }) {
+export function TransactionForm({ 
+  onTransactionAdded, 
+  selectedProjectId,
+  onProjectChange
+}: { 
+  onTransactionAdded: () => void;
+  selectedProjectId?: string | null;
+  onProjectChange?: (projectId: string | null) => void;
+}) {
   const [type, setType] = useState<"income" | "expense">("expense");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("");
+  const [projectId, setProjectId] = useState<string | null>(selectedProjectId || null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isOpen, setIsOpen] = useState(false); // Start collapsed by default
   const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const { data: projects = [] } = useQuery({
+    queryKey: ["projects"],
+    queryFn: getProjects,
+  });
+
+  // Sync with parent selectedProjectId when it changes
+  useEffect(() => {
+    if (selectedProjectId !== undefined) {
+      setProjectId(selectedProjectId);
+    }
+  }, [selectedProjectId]);
+
+  // Ensure projectId persists after form submission by syncing with parent
+  // This ensures the selected project stays even after the form resets
+  useEffect(() => {
+    if (selectedProjectId && projectId !== selectedProjectId) {
+      setProjectId(selectedProjectId);
+    }
+  }, [selectedProjectId, projectId]);
+
+  const handleProjectChange = (newProjectId: string | null) => {
+    setProjectId(newProjectId);
+    onProjectChange?.(newProjectId);
+  };
 
   const categories = type === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    
+    // Show loading state immediately
 
     try {
       const validated = transactionSchema.parse({
@@ -39,12 +81,38 @@ export function TransactionForm({ onTransactionAdded }: { onTransactionAdded: ()
         type,
       });
 
-      await addTransaction({
+      const transactionDate = new Date().toISOString().split("T")[0];
+
+      // Optimistic update - add to UI immediately
+      const tempTransaction: Transaction = {
+        id: "temp-" + Date.now(),
+        ...validated,
+        date: transactionDate,
+        project_id: projectId || null,
+        created_at: new Date().toISOString(),
+      };
+
+      queryClient.setQueryData<Transaction[]>(["transactions"], (old) => {
+        return old ? [tempTransaction, ...old] : [tempTransaction];
+      });
+
+      // Invalidate summary and category breakdown immediately
+      queryClient.invalidateQueries({ queryKey: ["summary"] });
+      queryClient.invalidateQueries({ queryKey: ["categoryBreakdown"] });
+
+      const createdTransaction = await addTransaction({
         description: validated.description,
         amount: validated.amount,
         category: validated.category,
         type: validated.type,
-        date: new Date().toISOString().split("T")[0],
+        date: transactionDate,
+        project_id: projectId || null,
+      });
+
+      // Replace temporary transaction with real one
+      queryClient.setQueryData<Transaction[]>(["transactions"], (old) => {
+        if (!old) return [createdTransaction];
+        return old.map((tx) => (tx.id === tempTransaction.id ? createdTransaction : tx));
       });
 
       toast({
@@ -55,6 +123,12 @@ export function TransactionForm({ onTransactionAdded }: { onTransactionAdded: ()
       setDescription("");
       setAmount("");
       setCategory(categories[0]);
+      // Don't reset projectId - keep it selected for next transaction
+      
+      // Refetch to ensure consistency
+      queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["summary"] });
+      queryClient.invalidateQueries({ queryKey: ["categoryBreakdown"] });
       onTransactionAdded();
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -64,9 +138,11 @@ export function TransactionForm({ onTransactionAdded }: { onTransactionAdded: ()
           variant: "destructive",
         });
       } else {
+        console.error("Transaction error:", error);
+        const errorMessage = error?.message || error?.details || "Failed to add transaction. Please try again.";
         toast({
           title: "Error",
-          description: "Failed to add transaction. Please try again.",
+          description: errorMessage,
           variant: "destructive",
         });
       }
@@ -77,10 +153,26 @@ export function TransactionForm({ onTransactionAdded }: { onTransactionAdded: ()
 
   return (
     <Card className="p-4 sm:p-6">
-      <h2 className="text-base sm:text-lg font-semibold text-foreground mb-3 sm:mb-4 border-b pb-2">
-        Add Transaction
-      </h2>
-      <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
+      <Collapsible open={isOpen} onOpenChange={setIsOpen}>
+        <CollapsibleTrigger asChild>
+          <Button
+            variant="ghost"
+            className="w-full justify-between p-0 h-auto hover:bg-transparent mb-3 sm:mb-4"
+          >
+            <h2 className="text-base sm:text-lg font-semibold text-foreground border-b pb-2 flex-1 text-left">
+              Add Transaction
+            </h2>
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 text-muted-foreground transition-transform duration-200 ml-2",
+                isOpen && "transform rotate-180"
+              )}
+            />
+          </Button>
+        </CollapsibleTrigger>
+
+        <CollapsibleContent>
+          <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
         <RadioGroup
           value={type}
           onValueChange={(value) => {
@@ -149,6 +241,30 @@ export function TransactionForm({ onTransactionAdded }: { onTransactionAdded: ()
               </SelectContent>
             </Select>
           </div>
+
+          {projects.length > 0 && (
+            <div className="sm:col-span-2">
+              <Label htmlFor="project" className="text-sm font-medium text-foreground mb-1.5 block">
+                Project (Optional)
+              </Label>
+              <Select value={projectId || "none"} onValueChange={(v) => handleProjectChange(v === "none" ? null : v)}>
+                <SelectTrigger className="h-10 sm:h-11 text-base sm:text-sm">
+                  <SelectValue placeholder="No project" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No project</SelectItem>
+                  {projects.map((project) => (
+                    <SelectItem key={project.id} value={project.id} className="text-base sm:text-sm">
+                      {project.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground mt-1">
+                Add this transaction to a project to share it with others
+              </p>
+            </div>
+          )}
         </div>
 
         <Button
@@ -156,10 +272,21 @@ export function TransactionForm({ onTransactionAdded }: { onTransactionAdded: ()
           className="w-full h-11 sm:h-12 text-base sm:text-sm font-medium"
           disabled={isSubmitting}
         >
-          <Plus className="mr-2 h-4 w-4" />
-          Add Record
+          {isSubmitting ? (
+            <>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Adding...
+            </>
+          ) : (
+            <>
+              <Plus className="mr-2 h-4 w-4" />
+              Add Record
+            </>
+          )}
         </Button>
       </form>
+        </CollapsibleContent>
+      </Collapsible>
     </Card>
   );
 }
